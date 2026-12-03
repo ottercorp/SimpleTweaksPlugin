@@ -1,5 +1,17 @@
-﻿using Dalamud.Game.ClientState.Keys;
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+using Dalamud.Game.ClientState.Keys;
 using FFXIVClientStructs.FFXIV.Component.GUI;
+using KamiToolKit;
+using KamiToolKit.Classes;
+using KamiToolKit.Enums;
+using KamiToolKit.Nodes;
+using KamiToolKit.Premade.Node;
+using KamiToolKit.Premade.Node.Simple;
+using Lumina.Excel.Sheets;
+using Lumina.Text.ReadOnly;
 using SimpleTweaksPlugin.Events;
 using SimpleTweaksPlugin.TweakSystem;
 using SimpleTweaksPlugin.Utility;
@@ -9,9 +21,27 @@ namespace SimpleTweaksPlugin.Tweaks.UiAdjustment;
 [TweakName("Cleaner World Visit Menu")]
 [TweakDescription("Cleans up the world visit menu and shows your current location in order on the list.")]
 public unsafe class ImprovedWorldVisit : Tweak {
+    // The Chinese client now assigns all of these worlds to one DC in the World sheet.
+    // Keep the SDO server-status ordering and use the mascots shown by DcTraveler.
+    private static readonly (string Name, uint MascotIcon, uint[] Worlds)[] ChineseDataCenters = [
+        ("陆行鸟", 234006, [1042, 1044, 1081, 1060, 1167, 1173, 1174, 1175]),
+        ("莫古力", 234001, [1170, 1171, 1172, 1076, 1113, 1121, 1166, 1176]),
+        ("猫小胖", 234002, [1043, 1169, 1106, 1045, 1177, 1178, 1179]),
+        ("豆豆柴", 234022, [1192, 1183, 1180, 1186, 1201]),
+    ];
+
+    private static readonly int ChineseWorldCount = ChineseDataCenters.Sum(dc => dc.Worlds.Length);
+    private const short ListX = 23;
+    private const short ListY = 68;
+    private const short ListHeaderY = 44;
+    private nint setupAddon;
+    private ChineseWorldLayout? chineseLayout;
+
     [AddonPostSetup("WorldTravelSelect")]
     [AddonPostRequestedUpdate("WorldTravelSelect")]
+    [AddonPostRefresh("WorldTravelSelect")]
     private void SetupWorldTravelSelect(AtkUnitBase* unitBase) {
+        setupAddon = (nint)unitBase;
         if (Service.KeyState[VirtualKey.SHIFT]) return;
         SimpleLog.Log("Rebuild World Visit Menu");
 
@@ -26,9 +56,234 @@ public unsafe class ImprovedWorldVisit : Tweak {
             if (n != null) n->ToggleVisibility(false);
         }
 
-        headerNode->SetPositionShort(16, 44);
-        list->OwnerNode->SetPositionShort(23, 68);
+        headerNode->SetPositionShort(16, ListHeaderY);
+        list->OwnerNode->SetPositionShort(ListX, ListY);
 
-        UiHelper.SetWindowSize(unitBase, (ushort)(list->OwnerNode->GetXShort() * 2 + list->OwnerNode->GetWidth()), (ushort)(list->OwnerNode->GetYShort() + list->OwnerNode->GetXShort() + 216));
+        var player = Service.Objects.LocalPlayer;
+        var currentWorld = player?.CurrentWorld.RowId ?? 0;
+        if (IsChineseWorld(currentWorld) && list->GetComponentType() == ComponentType.TreeList) {
+            chineseLayout ??= new ChineseWorldLayout(unitBase, headerNode, list);
+            try {
+                if (chineseLayout.TryApply(currentWorld, player?.HomeWorld.RowId ?? 0)) return;
+            } catch {
+                ClearChineseLayout();
+                throw;
+            }
+        }
+
+        ClearChineseLayout();
+        SetSingleColumnSize(unitBase, list);
+    }
+
+    [AddonPostUpdate("WorldTravelSelect")]
+    private void ApplyToOpenWorldTravelSelect(AtkUnitBase* addon) {
+        if (setupAddon != (nint)addon && addon->IsVisible) SetupWorldTravelSelect(addon);
+    }
+
+    [AddonFinalize("WorldTravelSelect")]
+    private void FinalizeWorldTravelSelect(AtkUnitBase* addon) {
+        setupAddon = 0;
+        if (chineseLayout?.Addon == (nint)addon) ClearChineseLayout();
+    }
+
+    protected override void Disable() {
+        ClearChineseLayout();
+        setupAddon = 0;
+    }
+
+    private static bool IsChineseWorld(uint worldId) => ChineseDataCenters.Any(dc => dc.Worlds.Contains(worldId));
+
+    private void ClearChineseLayout() {
+        var layout = chineseLayout;
+        chineseLayout = null;
+        layout?.Dispose();
+    }
+
+    private static void SetSingleColumnSize(AtkUnitBase* addon, AtkComponentList* list) =>
+        UiHelper.SetWindowSize(addon, (ushort)(ListX * 2 + list->OwnerNode->GetWidth()),
+            (ushort)(ListY + ListX + list->OwnerNode->GetHeight()));
+
+    private sealed class ChineseWorldLayout(AtkUnitBase* addon, AtkTextNode* listHeader, AtkComponentList* list) : IDisposable {
+        private const int ColumnWidth = 140;
+        private const int ColumnGap = 8;
+        private const int HeadingHeight = 28;
+        private const int GridY = ListHeaderY + HeadingHeight + 8;
+        private const int RowHeight = 24;
+        private const int MascotSize = 120;
+        private static readonly int GridHeight = ChineseDataCenters.Max(dc => dc.Worlds.Length) * RowHeight;
+        private readonly bool originalHeaderVisibility = listHeader->IsVisible();
+        private readonly bool originalListVisibility = list->OwnerNode->IsVisible();
+        private readonly List<(NodeBase Node, Vector2 Position)> nodes = [];
+        private readonly Dictionary<string, SelectableTextNode> options = new(StringComparer.Ordinal);
+        private Dictionary<string, (int CallbackIndex, bool CanVisit)> destinations = new(StringComparer.Ordinal);
+        private bool windowResized;
+
+        public nint Addon => (nint)addon;
+
+        public bool TryApply(uint currentWorld, uint homeWorld) {
+            if (!TryReadDestinations(out var choices)) return false;
+
+            var gridWidth = ChineseDataCenters.Length * (ColumnWidth + ColumnGap) - ColumnGap;
+            windowResized = true;
+            UiHelper.SetWindowSize(addon, (ushort)(ListX * 2 + gridWidth), (ushort)(GridY + GridHeight + ListX));
+
+            if (options.Count == 0 && !BuildColumns(currentWorld, homeWorld)) return false;
+            if (choices.Keys.Any(name => !options.ContainsKey(name))) return false;
+
+            // The native window resize scales the attached coordinates when its size changes.
+            foreach (var (node, position) in nodes) node.Position = position;
+
+            destinations = choices;
+            foreach (var (name, option) in options) {
+                var canVisit = destinations.TryGetValue(name, out var choice) && choice.CanVisit;
+                option.EnableHighlight = canVisit;
+                option.CollisionNode.ShowClickableCursor = canVisit;
+                option.TextNode.Alpha = canVisit ? 1f : 0.55f;
+                if (!canVisit) option.IsHovered = false;
+            }
+
+            listHeader->ToggleVisibility(false);
+            list->OwnerNode->ToggleVisibility(false);
+            addon->UpdateCollisionNodeList(false);
+            return true;
+        }
+
+        private bool TryReadDestinations(out Dictionary<string, (int CallbackIndex, bool CanVisit)> choices) {
+            choices = new Dictionary<string, (int, bool)>(StringComparer.Ordinal);
+            var tree = (AtkComponentTreeList*)list;
+            var count = tree->Items.Count;
+            if (count <= 1 || count > ChineseWorldCount + 1) return false;
+            var header = tree->GetItem(0);
+            if (header == null || !header->Type.HasFlag(TreeListItemType.SectionHeader)) return false;
+
+            // WorldTravelSelect setup value 8 is its list mode. Modes 0 and 1 use
+            // the tree list, with a corresponding leading entry in WorldTranslate.
+            var values = addon->AtkValuesSpan;
+            if (values.Length <= 8 || values[8].Type != AtkValueType.UInt || values[8].UInt > 1) return false;
+            var firstWorldString = 2 + (int)values[8].UInt;
+            var stage = AtkStage.Instance();
+            var names = stage->GetStringArrayData()[(int)StringArrayType.WorldTranslate];
+            var status = stage->GetNumberArrayData()[(int)NumberArrayType.WorldTranslate];
+            if (names == null || status == null) return false;
+
+            // The tree's renderers are shared by multiple rows. The item ordinal
+            // points to the original destination in the live WorldTranslate arrays.
+            for (var index = 1; index < count; index++) {
+                var item = tree->GetItem(index);
+                if (item == null || item->Type.HasFlag(TreeListItemType.SectionHeader) || item->UIntValues.Count < 3) return false;
+                var ordinal = item->UIntValues[2];
+                if (ordinal >= count - 1) return false;
+                var nameIndex = firstWorldString + (int)ordinal;
+                var statusIndex = nameIndex + 1;
+                if (nameIndex >= names->Size || statusIndex >= status->Size) return false;
+
+                var name = new ReadOnlySeStringSpan(names->StringArray[nameIndex].AsSpan()).ExtractText();
+                var canVisit = (status->IntArray[statusIndex] & 5) == 1;
+                if (name.Length == 0 || !choices.TryAdd(name, (index + 1, canVisit))) return false;
+            }
+
+            return true;
+        }
+
+        private bool BuildColumns(uint currentWorld, uint homeWorld) {
+            var worldSheet = Service.Data.GetExcelSheet<World>();
+            for (var column = 0; column < ChineseDataCenters.Length; column++) {
+                var (heading, mascotIcon, worlds) = ChineseDataCenters[column];
+                var x = ListX + column * (ColumnWidth + ColumnGap);
+                AttachNode(new IconImageNode {
+                    IconId = mascotIcon,
+                    Position = new Vector2(x + (ColumnWidth - MascotSize) / 2f, GridY + GridHeight - MascotSize),
+                    Size = new Vector2(MascotSize),
+                    FitTexture = true,
+                    Alpha = 0.08f,
+                    IsVisible = true,
+                });
+                AttachNode(new TextNode {
+                    String = heading,
+                    Position = new Vector2(x, ListHeaderY),
+                    Size = new Vector2(ColumnWidth, HeadingHeight),
+                    AlignmentType = AlignmentType.Center,
+                    FontSize = 16,
+                    TextColor = ColorHelper.GetColor(2),
+                    IsVisible = true,
+                });
+                AttachNode(new HorizontalLineNode {
+                    Position = new Vector2(x + 8, ListHeaderY + HeadingHeight),
+                    Size = new Vector2(ColumnWidth - 16, 4),
+                    IsVisible = true,
+                });
+
+                for (var row = 0; row < worlds.Length; row++) {
+                    if (!worldSheet.TryGetRow(worlds[row], out var world)) return false;
+                    var name = world.Name.ExtractText();
+                    var option = new SelectableTextNode {
+                        String = name,
+                        Position = new Vector2(x, GridY + row * RowHeight),
+                        Size = new Vector2(ColumnWidth, RowHeight),
+                        EnableSelection = false,
+                        IsVisible = true,
+                    };
+                    option.TextNode.Position = Vector2.Zero;
+                    option.TextNode.AlignmentType = AlignmentType.Center;
+                    option.TextNode.FontSize = 13;
+                    if (world.RowId == currentWorld || world.RowId == homeWorld) {
+                        AddWorldMarker(option, world.RowId == currentWorld);
+                    }
+                    option.CollisionNode.AddEvent(AtkEventType.MouseClick, () => SelectWorld(name));
+                    AttachNode(option);
+                    options.Add(name, option);
+                }
+            }
+
+            return true;
+        }
+
+        private static void AddWorldMarker(SelectableTextNode option, bool isCurrentWorld) {
+            const float iconSize = 18f;
+            const float iconGap = 3f;
+            const float atlasPartSize = 24f;
+            ushort textWidth, textHeight;
+            option.TextNode.Node->GetTextDrawSize(&textWidth, &textHeight);
+            var textLeft = (ColumnWidth - textWidth) / 2f;
+
+            // These are the home and destination sprites from WorldTravelSelect's native atlas.
+            var marker = new SimpleImageNode {
+                TextureCoordinates = new Vector2(isCurrentWorld ? 120 : 72, 0),
+                TextureSize = new Vector2(atlasPartSize),
+                Size = new Vector2(atlasPartSize),
+                Scale = new Vector2(iconSize / atlasPartSize),
+                Position = new Vector2(textLeft - iconSize - iconGap, (RowHeight - iconSize) / 2f),
+                WrapMode = WrapMode.Tile,
+                TexturePath = "ui/uld/WorldTransrate.tex",
+                IsVisible = true,
+            };
+            marker.AttachNode(option);
+        }
+
+        private void SelectWorld(string name) {
+            if (!addon->IsVisible || !TryReadDestinations(out var choices) ||
+                !choices.TryGetValue(name, out var choice) || !choice.CanVisit) return;
+
+            // The tree's ListItemClick sends [0, itemIndex + 1] to the World Travel agent.
+            var values = stackalloc AtkValue[2] {
+                new() { Type = AtkValueType.Int, Int = 0 },
+                new() { Type = AtkValueType.Int, Int = choice.CallbackIndex },
+            };
+            addon->FireCallback(2, values);
+        }
+
+        private void AttachNode(NodeBase node) {
+            nodes.Add((node, node.Position));
+            node.AttachNode(addon->RootNode);
+        }
+
+        public void Dispose() {
+            foreach (var (node, _) in nodes) node.Dispose();
+            if (windowResized) {
+                listHeader->ToggleVisibility(originalHeaderVisibility);
+                list->OwnerNode->ToggleVisibility(originalListVisibility);
+                SetSingleColumnSize(addon, list);
+            }
+        }
     }
 }
