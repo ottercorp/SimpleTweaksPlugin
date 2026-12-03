@@ -107,15 +107,21 @@ public unsafe class ImprovedWorldVisit : Tweak {
         private const int ColumnWidth = 140;
         private const int ColumnGap = 8;
         private const int HeadingHeight = 28;
+        private const int DividerHeight = 4;
         private const int GridY = ListHeaderY + HeadingHeight + 8;
         private const int RowHeight = 24;
         private const int MascotSize = 120;
+        private const int RandomButtonWidth = 112;
+        private const int RandomButtonHeight = 28;
+        private static readonly int GridWidth = ChineseDataCenters.Length * (ColumnWidth + ColumnGap) - ColumnGap;
         private static readonly int GridHeight = ChineseDataCenters.Max(dc => dc.Worlds.Length) * RowHeight;
+        private static readonly int FooterDividerY = GridY + GridHeight + 4;
+        private static readonly int RandomButtonY = FooterDividerY + DividerHeight + 8;
         private readonly bool originalHeaderVisibility = listHeader->IsVisible();
         private readonly bool originalListVisibility = list->OwnerNode->IsVisible();
         private readonly List<(NodeBase Node, Vector2 Position)> nodes = [];
         private readonly Dictionary<string, SelectableTextNode> options = new(StringComparer.Ordinal);
-        private Dictionary<string, (int CallbackIndex, bool CanVisit)> destinations = new(StringComparer.Ordinal);
+        private TextButtonNode? randomButton;
         private bool windowResized;
 
         public nint Addon => (nint)addon;
@@ -123,19 +129,35 @@ public unsafe class ImprovedWorldVisit : Tweak {
         public bool TryApply(uint currentWorld, uint homeWorld) {
             if (!TryReadDestinations(out var choices)) return false;
 
-            var gridWidth = ChineseDataCenters.Length * (ColumnWidth + ColumnGap) - ColumnGap;
             windowResized = true;
-            UiHelper.SetWindowSize(addon, (ushort)(ListX * 2 + gridWidth), (ushort)(GridY + GridHeight + ListX));
+            UiHelper.SetWindowSize(addon, (ushort)(ListX * 2 + GridWidth), (ushort)(RandomButtonY + RandomButtonHeight + ListX));
 
             if (options.Count == 0 && !BuildColumns(currentWorld, homeWorld)) return false;
             if (choices.Keys.Any(name => !options.ContainsKey(name))) return false;
 
+            if (randomButton == null) {
+                AttachNode(new HorizontalLineNode {
+                    Position = new Vector2(ListX + 8, FooterDividerY),
+                    Size = new Vector2(GridWidth - 16, DividerHeight),
+                    Alpha = 0.65f,
+                    IsVisible = true,
+                });
+                randomButton = new TextButtonNode {
+                    String = "手气不错",
+                    Position = new Vector2(ListX + (GridWidth - RandomButtonWidth) / 2f, RandomButtonY),
+                    Size = new Vector2(RandomButtonWidth, RandomButtonHeight),
+                    IsVisible = true,
+                    OnClick = SelectRandomWorld,
+                };
+                AttachNode(randomButton);
+            }
+            randomButton.IsEnabled = choices.Values.Any(choice => choice.CanVisit);
+
             // The native window resize scales the attached coordinates when its size changes.
             foreach (var (node, position) in nodes) node.Position = position;
 
-            destinations = choices;
             foreach (var (name, option) in options) {
-                var canVisit = destinations.TryGetValue(name, out var choice) && choice.CanVisit;
+                var canVisit = choices.TryGetValue(name, out var choice) && choice.CanVisit;
                 option.EnableHighlight = canVisit;
                 option.CollisionNode.ShowClickableCursor = canVisit;
                 option.TextNode.Alpha = canVisit ? 1f : 0.55f;
@@ -209,7 +231,7 @@ public unsafe class ImprovedWorldVisit : Tweak {
                 });
                 AttachNode(new HorizontalLineNode {
                     Position = new Vector2(x + 8, ListHeaderY + HeadingHeight),
-                    Size = new Vector2(ColumnWidth - 16, 4),
+                    Size = new Vector2(ColumnWidth - 16, DividerHeight),
                     IsVisible = true,
                 });
 
@@ -264,10 +286,23 @@ public unsafe class ImprovedWorldVisit : Tweak {
             if (!addon->IsVisible || !TryReadDestinations(out var choices) ||
                 !choices.TryGetValue(name, out var choice) || !choice.CanVisit) return;
 
+            OpenWorldVisitConfirmation(choice.CallbackIndex);
+        }
+
+        private void SelectRandomWorld() {
+            if (!addon->IsVisible || !TryReadDestinations(out var choices)) return;
+
+            var available = choices.Where(entry => entry.Value.CanVisit && options.ContainsKey(entry.Key)).ToArray();
+            if (available.Length == 0) return;
+            var choice = available[Random.Shared.Next(available.Length)].Value;
+            OpenWorldVisitConfirmation(choice.CallbackIndex);
+        }
+
+        private void OpenWorldVisitConfirmation(int callbackIndex) {
             // The tree's ListItemClick sends [0, itemIndex + 1] to the World Travel agent.
             var values = stackalloc AtkValue[2] {
                 new() { Type = AtkValueType.Int, Int = 0 },
-                new() { Type = AtkValueType.Int, Int = choice.CallbackIndex },
+                new() { Type = AtkValueType.Int, Int = callbackIndex },
             };
             addon->FireCallback(2, values);
         }
