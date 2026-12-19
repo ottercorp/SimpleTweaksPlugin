@@ -77,6 +77,7 @@ public partial class SimpleTweaksPluginConfig : IPluginConfiguration {
     
     public void Init(SimpleTweaksPlugin plugin) {
         this.plugin = plugin;
+        LanguageUpdates.TryAdd(TranslationFiles.Chinese, DateTime.MinValue);
         Update();
         HiddenTweaks.RemoveAll(t => EnabledTweaks.Contains(t));
     }
@@ -586,10 +587,8 @@ public partial class SimpleTweaksPluginConfig : IPluginConfiguration {
                                 foreach (var lang in LanguageUpdates.Keys) {
                                     if (ImGui.Selectable($"{lang}##LanguageSelection", Language == lang)) {
                                         Language = lang;
-                                        Loc.UpdateTranslations(ImGui.GetIO().KeyShift, () => {
-                                            plugin.SetupLocalization();
-                                        });
-                                        
+                                        plugin.SetupLocalization();
+                                        Loc.UpdateTranslations(ImGui.GetIO().KeyShift);
                                         Save();
                                     }
                                 }
@@ -603,9 +602,10 @@ public partial class SimpleTweaksPluginConfig : IPluginConfiguration {
 #if DEBUG
                                 if (ImGui.GetIO().KeyAlt) {
                                     LanguageUpdates.Clear();
+                                    LanguageUpdates.Add(TranslationFiles.Chinese, DateTime.MinValue);
                                 } else {
 #endif
-                                Loc.UpdateTranslations(ImGui.GetIO().KeyShift);
+                                Loc.UpdateTranslations(ImGui.GetIO().KeyShift, refreshLanguages: true);
 #if DEBUG           
                                 }
 #endif

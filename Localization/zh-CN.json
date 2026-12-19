@@ -67,6 +67,10 @@
     "message": "鱼饵指令",
     "description": "[BaitCommand] Tweak Name"
   },
+  "Category / All Tweaks": {
+    "message": "全部调整",
+    "description": "Tweak Category"
+  },
   "Category / Chat": {
     "message": "聊天",
     "description": "Tweak Category"
@@ -77,6 +81,10 @@
   },
   "Category / Disabled": {
     "message": "已停用",
+    "description": "Tweak Category"
+  },
+  "Category / Enabled Tweaks": {
+    "message": "已启用的调整",
     "description": "Tweak Category"
   },
   "Category / Experimental": {

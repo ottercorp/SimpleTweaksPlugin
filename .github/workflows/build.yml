@@ -51,6 +51,11 @@ jobs:
       - name: Build ${{ env.CONFIGURATION }}
         run: dotnet build SimpleTweaksPlugin.sln -c "$CONFIGURATION" --no-restore
 
+      - name: Check embedded and downloaded translations
+        run: |
+          python3 .github/scripts/package-zh-cn.py "$RUNNER_TEMP/SimpleTweaks.zip"
+          dotnet run --file .github/scripts/check-translations.cs -- "$CONFIGURATION" "$RUNNER_TEMP/SimpleTweaks.zip"
+
       - name: Extract plugin package
         run: |
           unzip -q "bin/$CONFIGURATION/SimpleTweaksPlugin/latest.zip" -d "$RUNNER_TEMP/artifact"
