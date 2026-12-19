@@ -1,13 +1,12 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Reflection;
 using System.Threading.Tasks;
 using Dalamud.Interface.ImGuiNotification;
 using Newtonsoft.Json;
 using SimpleTweaksPlugin.Utility;
 
-namespace SimpleTweaksPlugin; 
+namespace SimpleTweaksPlugin;
 
 public class LocalizedString {
     [JsonProperty("message")] public string Message { get; set; } = string.Empty;
@@ -20,36 +19,10 @@ internal static class Loc {
     private static string currentLanguage = "en";
 
     internal static void LoadLanguage(string langCode) {
-        currentLanguage = "en";
-        _localizationStrings = new SortedDictionary<string, LocalizedString>();
-        if (langCode == "en") return;
-        if (langCode == "DEBUG") {
-            currentLanguage = "DEBUG";
-            return;
-        }
-
-        string? json = null;
-        var locDir = Service.PluginInterface.GetPluginLocDirectory();
-        if (string.IsNullOrWhiteSpace(locDir)) return;
-
-
-        var langFile = Path.Combine(locDir, $"{langCode}/strings.json");
-        if (File.Exists(langFile)) {
-            json = File.ReadAllText(langFile);
-        } else {
-            using var s = Assembly.GetExecutingAssembly().GetManifestResourceStream($"SimpleTweaksPlugin.Localization.{langCode}.json");
-            if (s != null) {
-                using var sr = new StreamReader(s);
-                json = sr.ReadToEnd();
-                if (!Directory.Exists(locDir)) Directory.CreateDirectory(locDir);
-                File.WriteAllText(langFile, json);
-            }
-        }
-
-        if (!string.IsNullOrWhiteSpace(json)) {
-            _localizationStrings = JsonConvert.DeserializeObject<SortedDictionary<string, LocalizedString>>(json) ?? [];
-            currentLanguage = langCode;
-        }
+        _localizationStrings = langCode is "en" or "DEBUG"
+            ? new()
+            : TranslationFiles.Load(Service.PluginInterface.GetPluginLocDirectory(), langCode);
+        currentLanguage = langCode;
     }
 
     internal static string Localize(string key, string fallbackValue, string? description = null) {
@@ -78,67 +51,63 @@ internal static class Loc {
         }
     }
 
-    public static void ClearCache() {
-        _localizationStrings.Clear();
-    }
-
+    public static void ClearCache() => LoadLanguage(currentLanguage);
 
     private class CrowdinManifest {
-        [JsonProperty("files")] public string[] Files;
-        [JsonProperty("languages")] public string[] Languages;
-        [JsonProperty("timestamp")] public ulong Timestamp;
-        [JsonProperty("content")] public Dictionary<string, string[]> Content;
+        [JsonProperty("languages")] public string[] Languages = [];
     }
-    
-    
-    public static void UpdateTranslations(bool force = false, Action? callback = null) {
+
+    public static void UpdateTranslations(bool force, bool refreshLanguages = false) {
+        if (LoadingTranslations) return;
+        var plugin = SimpleTweaksPlugin.Plugin;
+        var config = plugin.PluginConfig;
+        var language = config.Language;
+        var root = Service.PluginInterface.GetPluginLocDirectory();
+        var interval = TimeSpan.FromHours(1);
+        var updateList = refreshLanguages && (force || DateTime.Now - config.LanguageListUpdate > interval);
+        var updateFile = language is not ("en" or "DEBUG") &&
+                         (force || DateTime.Now - config.LanguageUpdates.GetValueOrDefault(language) > interval ||
+                          !File.Exists(TranslationFiles.CachePath(root, language)));
+
         DownloadError = null;
-        var downloadPath = Service.PluginInterface.GetPluginLocDirectory();
-        var config = SimpleTweaksPlugin.Plugin.PluginConfig;
+        if (!updateFile && !updateList) return;
+        Service.NotificationManager.AddNotification(new Notification {
+            Content = updateFile ? $"Updating Language: {language}" : "Updating Language List",
+            Minimized = true, InitialDuration = TimeSpan.FromSeconds(4)
+        });
+
+        LoadingTranslations = true;
         Task.Run(async () => {
-            LoadingTranslations = true;
             try {
-                var httpClient = Common.HttpClient;
-
-
-
-                if (DateTime.Now - config.LanguageListUpdate > TimeSpan.FromMinutes(60) || force) {
-                    Service.NotificationManager.AddNotification(new Notification() { Content = "Updating Language List", Minimized = true, InitialDuration = TimeSpan.FromSeconds(4)});
-                    var manifestJson = await httpClient.GetStringAsync("https://distributions.crowdin.net/a20076cbde84bba34152668i8hw/manifest.json");
-                    var manifest = JsonConvert.DeserializeObject<CrowdinManifest>(manifestJson);
-                    if (manifest == null) return;
-                    foreach (var l in manifest.Languages) {
-                        config.LanguageUpdates.TryAdd(l, DateTime.MinValue);
-                    }
-                    
-                    SimpleLog.Warning(JsonConvert.SerializeObject(manifest, Formatting.Indented));
-                    config.LanguageListUpdate = DateTime.Now;
+                if (updateFile) {
+                    await TranslationFiles.DownloadAsync(Common.HttpClient, root, language);
+                    await Service.Framework.RunOnTick(() => {
+                        config.LanguageUpdates[language] = DateTime.Now;
+                        if (config.Language == language) plugin.SetupLocalization();
+                    });
                 }
+            } catch (Exception ex) {
+                DownloadError = ex;
+                SimpleLog.Error(ex);
+            }
 
-
-                if (config.LanguageUpdates.TryGetValue(config.Language, out var updateTime)) {
-                    if (DateTime.Now - updateTime > TimeSpan.FromMinutes(60) || force) {
-                        Service.NotificationManager.AddNotification(new Notification() { Content = $"Updating Language: {config.Language}", Minimized = true, InitialDuration = TimeSpan.FromSeconds(4)});
-                        var languageJson = await httpClient.GetStringAsync($"https://distributions.crowdin.net/a20076cbde84bba34152668i8hw/content/{config.Language}/strings.json");
-                        var savePath = Path.Join(downloadPath, config.Language, "strings.json");
-
-                        var dir = Path.GetDirectoryName(savePath);
-
-                        if (!string.IsNullOrWhiteSpace(dir)) {
-                            new DirectoryInfo(dir).Create();
-                            await File.WriteAllTextAsync(savePath, languageJson);
-                        }
-                    }
+            // A failed language list refresh must not prevent installing the Chinese package.
+            try {
+                if (updateList) {
+                    var json = await Common.HttpClient.GetStringAsync($"{TranslationFiles.Crowdin}/manifest.json");
+                    var manifest = JsonConvert.DeserializeObject<CrowdinManifest>(json);
+                    if (manifest?.Languages is not { Length: > 0 } languages)
+                        throw new InvalidDataException("Empty Crowdin language list.");
+                    await Service.Framework.RunOnTick(() => {
+                        foreach (var code in languages) config.LanguageUpdates.TryAdd(code, DateTime.MinValue);
+                        config.LanguageListUpdate = DateTime.Now;
+                    });
                 }
-                
-                
-                
-                if (callback != null) await Service.Framework.RunOnTick(callback);
-                LoadingTranslations = false;
             } catch (Exception ex) {
                 SimpleLog.Error(ex);
+                if (language != TranslationFiles.Chinese) DownloadError ??= ex;
+            } finally {
                 LoadingTranslations = false;
-                DownloadError = ex;
             }
         });
     }

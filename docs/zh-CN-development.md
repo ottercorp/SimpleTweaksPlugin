@@ -1,16 +1,32 @@
 # 简体中文与新功能开发
 
-调研基线为 `227f8bd`，使用国服 Dalamud 15.0.4.2 编译。以下统计针对仓库和 Release DLL。玩家本地缓存、Crowdin 最新译文和游戏内可见的功能可能不同。
+## 中文词典的加载与更新
 
-## 为什么选了中文还会看到英文
+[SetupLocalization](../SimpleTweaksPlugin.cs) 优先使用已保存的语言设置。未设置时，简体中文客户端默认选择 `zh-CN`。即使无法连接 Crowdin，设置页也会列出简体中文。
 
-1. [SetupLocalization](../SimpleTweaksPlugin.cs) 只在配置的 `Language` 为空值时按客户端语言选择默认值。简体中文对应 `zh-CN`。已有配置优先。
-2. [Loc.LoadLanguage](../Loc.cs) 先读 `GetPluginLocDirectory()/zh-CN/strings.json`，文件不存在才查程序集资源 `SimpleTweaksPlugin.Localization.zh-CN.json`。本地文件和资源不会逐条合并。若只创建了语言根目录，写缓存前还需要创建 `zh-CN` 子目录。
-3. [项目文件](../SimpleTweaksPlugin.csproj) 未把 [中文 JSON](../Localization/zh-CN.json) 声明为嵌入资源。实测 Release DLL 资源列表为空，插件 ZIP 也没有语言文件。新安装没有缓存时，单改仓库 JSON 不会改变显示。
-4. [设置页](../SimpleTweaksPluginConfig.cs) 的 `Update Translations` 从 Crowdin 更新语言列表和当前语言文件，按住 Shift 可强制更新。该按钮没有传重载回调。下载完成后重新选择 `zh-CN`，或重载插件。手工改缓存前先备份，在线更新会覆盖它。
-5. `Loc.Localize` 按完整键取 `message`。缺键时返回调用方的默认文本并记入内存。根目录 [strings.json](../strings.json) 是对照材料，运行时不会读它。直接写进 ImGui 的文案如 `Language & Localization` 不走词典，需要先改为调用本地化函数。
+- 启动或切换语言时，[TranslationFiles](../Localization/TranslationFiles.cs) 先加载 DLL 内置的 [zh-CN.json](../Localization/zh-CN.json)，再用 `GetPluginLocDirectory()/zh-CN/strings.json` 里的有效译文按键覆盖。缺键、空译文和损坏的缓存不会让内置译文失效。
+- 选择简体中文或点击 `Update Translations` 时，插件从 [S3](https://s3.ffxiv.wang/xlassets/pluginfiles/SimpleTweaks.zip) 获取中文包，只读取 `zh-CN/strings.json`。验证通过后才替换缓存并刷新当前界面。下载失败时继续使用本地词典。更新成功后一小时内可按住 Shift 强制刷新。
+- 其他可下载语言仍使用 Crowdin。点击更新按钮也会按需刷新 Crowdin 的语言列表，中文包的安装不依赖这份列表。
+- [Loc.Localize](../Loc.cs) 按完整键查找译文，找不到时使用调用方提供的默认文本。根目录的 [strings.json](../strings.json) 仅供对照。直接写在 ImGui 中的文案需要接入本地化函数才能翻译。
 
-### 缺口有多大
+## 发布简体中文
+
+编辑 `Localization/zh-CN.json` 并提交 PR。[发布工作流](../.github/workflows/publish-zh-cn.yml) 会校验词典，生成仅含 `zh-CN/strings.json` 的 `SimpleTweaks.zip`。PR 只生成 GitHub Actions 产物。词典变更合入 `main` 后自动上传，也可以在 Actions 中选择 `Publish Simplified Chinese translations`，对 `main` 执行 `Run workflow` 补发当前版本。
+
+在插件仓库或对该仓库可用的组织 Actions 配置中设置以下参数。其他仓库的单独配置不会自动共享。
+
+| 名称 | 位置 | 用途 |
+| --- | --- | --- |
+| `AWS_S3_ENDPOINT` | Variables | S3 API 的 HTTPS 地址，不含桶名与对象路径 |
+| `AWS_ACCESS_KEY_ID` | Secrets 或 Variables | 上传账号的访问密钥 ID，优先使用 Secret |
+| `AWS_SECRET_ACCESS_KEY` | Secrets | 对应的访问密钥 |
+| `AWS_REGION` | Variables，可选 | 签名区域，默认 `us-east-1` |
+
+工作流仅对 `s3://xlassets/pluginfiles/SimpleTweaks.zip` 调用一次 `PutObject`，沿用国服公开读取权限。上传账号只需对该对象授予 `s3:PutObject` 和 `s3:PutObjectAcl`。注意 [XLAssets 的全量同步](https://github.com/ottercorp/XLAssets/blob/master/.github/workflows/S3.yml) 仍包含同名旧包，后续同步前应排除此对象，避免覆盖新译文。
+
+## 历史缺口
+
+以下统计和两个例子保留自 `227f8bd` 的初次调研，使用国服 Dalamud 15.0.4.2 编译。后续提交已补充词条。
 
 | 分析范围 | 键数 | 中文文件有对应键 | 缺键 |
 | --- | ---: | ---: | ---: |
@@ -18,14 +34,14 @@
 | Release 功能名 | 181 | 123 | 58 |
 | Release 功能说明 | 181 | 122 | 59 |
 
-第一行按两个 JSON 的顶层键做差集，缺少 62 个名称、55 个说明、90 个其他键。后两行按编译产物中具体的 `BaseTweak` 子类读取 `Key`、名称与说明特性，排除管理器和 `IDisabledTweak`，保留受运行条件限制的功能。两种口径有重叠，不能相加。当前 12 个名称和说明键在英文快照中也不存在。键存在不保证翻译准确。
+第一行按两个 JSON 的顶层键做差集，缺少 62 个名称、55 个说明、90 个其他键。后两行按编译产物中具体的 `BaseTweak` 子类读取 `Key`、名称与说明特性，排除管理器和 `IDisabledTweak`，保留受运行条件限制的功能。两种口径有重叠，不能相加。当时有 12 个名称和说明键在英文快照中也不存在。键存在不保证翻译准确。
 
-**两个可复现的例子**
+**当时的两个例子**
 
-- [跨界传送菜单](../Tweaks/UiAdjustment/ImprovedWorldVisit.cs) 现在直接继承 `Tweak`，键为 `ImprovedWorldVisit / Name` 和 `ImprovedWorldVisit / Description`。两个 JSON 仍用 `UiAdjustments@ImprovedWorldVisit` 前缀。导入中文词典后，旧键能返回中文，新键回退到英文。应迁移词条，避免为修翻译改动功能 ID。
+- [跨界传送菜单](../Tweaks/UiAdjustment/ImprovedWorldVisit.cs) 直接继承 `Tweak`，键为 `ImprovedWorldVisit / Name` 和 `ImprovedWorldVisit / Description`。当时两个 JSON 仍用 `UiAdjustments@ImprovedWorldVisit` 前缀。导入中文词典后，旧键能返回中文，新键回退到英文。应迁移词条，避免为修翻译改动功能 ID。
 - [自动锁定操作栏](../Tweaks/AutoLockHotbar.cs) 的名称、说明已有中文，四个自动配置项都缺中文，例如 `AutoLockHotbar / Lock Cross Hotbar`。补名称和说明仍会留下英文选项。
 
-**建议处理顺序**　先确保离线安装能读到中文资源，并明确旧缓存与内置词条如何合并。再迁移旧键、补齐名称和说明，最后逐页检查配置、提示和硬编码文案。Debug 版可在语言选项选 `DEBUG` 显示 `#键名#`。切回英文后逐页展开设置，再点 `Export Localizable` 导出到剪贴板。导出会主动访问功能名和说明，其他动态文案只有触发过才会进入词典。
+**查找缺键**　Debug 版可在语言选项选 `DEBUG` 显示 `#键名#`。切回英文后逐页展开设置，再点 `Export Localizable` 导出到剪贴板。导出会主动访问功能名和说明，其他动态文案只有触发过才会进入词典。
 
 ## 新增一个功能
 
@@ -75,12 +91,14 @@ public sealed class HelloCommand : CommandTweak {
 
 ### 验证
 
-用 .NET 10 和国服 Dalamud API 15，在仓库根目录运行以下命令。此云环境先执行 `export PATH="/workspace/.simpletweaks/bin:$PATH"`。
+用 .NET 10、Python 3 和国服 Dalamud API 15，在仓库根目录运行以下命令。将 `DALAMUD_HOME` 指向 Dalamud DLL 所在目录。此云环境先执行 `export PATH="/workspace/.simpletweaks/bin:$PATH"`。
 
 ```sh
 dotnet restore SimpleTweaksPlugin.sln --locked-mode
 dotnet build SimpleTweaksPlugin.sln -c Debug --no-restore
 dotnet build SimpleTweaksPlugin.sln -c Release --no-restore
+python3 .github/scripts/package-zh-cn.py bin/SimpleTweaks.zip
+dotnet run --file .github/scripts/check-translations.cs -- Release bin/SimpleTweaks.zip
 ```
 
 在游戏中用 `/tweaks` 搜索中英文名称，检查启用、停用、再次启用和重载。对上面的示例，启用后 `/sthello` 应只在本地打印一次，停用后应解除注册。另用无语言缓存和已有旧缓存的配置分别检查中文显示。

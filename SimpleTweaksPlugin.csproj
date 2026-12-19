@@ -1,6 +1,6 @@
 <Project Sdk="Dalamud.NET.Sdk/15.0.0">
     <PropertyGroup>
-        <Version>1.15.0.9</Version>
+        <Version>1.15.0.10</Version>
         <Configurations>Debug;Release;DebugSteamDeck;CustomCS;Test</Configurations>
         <NoWarn>CS0649,CS0414,CS8618</NoWarn>
         <AppendPlatformToOutputPath>false</AppendPlatformToOutputPath>
@@ -14,6 +14,7 @@
             <Private>false</Private>
             <HintPath>$(DalamudLibPath)\JetBrains.Annotations.dll</HintPath>
         </Reference>
+        <EmbeddedResource Include="Localization/zh-CN.json" WithCulture="false" LogicalName="SimpleTweaksPlugin.Localization.zh-CN.json" />
         <None Update="images\icon.png" CopyToOutputDirectory="Always"/>
         <None Update="TweakPreviews\**" CopyToOutputDirectory="Always"/>
         <None Update="Decorations\**" CopyToOutputDirectory="Always"/>

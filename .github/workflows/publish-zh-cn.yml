@@ -1,0 +1,52 @@
+name: Publish Simplified Chinese translations
+
+on:
+  push:
+    branches: [main]
+    paths: [Localization/zh-CN.json]
+  pull_request:
+    paths:
+      - Localization/zh-CN.json
+      - .github/scripts/package-zh-cn.py
+      - .github/workflows/publish-zh-cn.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-zh-cn-${{ github.ref }}
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Rerunning an old main job must not roll back the published dictionary.
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
+      - name: Validate and package zh-CN
+        run: python3 .github/scripts/package-zh-cn.py "$RUNNER_TEMP/SimpleTweaks.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/SimpleTweaks.zip
+          archive: false
+          if-no-files-found: error
+
+      - name: Publish only pluginfiles/SimpleTweaks.zip
+        if: github.repository == 'ottercorp/SimpleTweaksPlugin' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          AWS_S3_ENDPOINT: ${{ vars.AWS_S3_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID || vars.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ vars.AWS_REGION || 'us-east-1' }}
+        run: |
+          : "${AWS_S3_ENDPOINT:?Set AWS_S3_ENDPOINT in Actions variables}"
+          : "${AWS_ACCESS_KEY_ID:?Set AWS_ACCESS_KEY_ID in Actions secrets or variables}"
+          : "${AWS_SECRET_ACCESS_KEY:?Set AWS_SECRET_ACCESS_KEY in Actions secrets}"
+          aws --endpoint-url "$AWS_S3_ENDPOINT" s3api put-object \
+            --bucket xlassets --key pluginfiles/SimpleTweaks.zip \
+            --body "$RUNNER_TEMP/SimpleTweaks.zip" --content-type application/zip --acl public-read
