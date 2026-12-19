@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
@@ -58,25 +57,27 @@ public unsafe class ImprovedWorldVisit : Tweak {
 
     private void DrawConfig(ref bool changed) {
         var cn = PluginConfig.Language == "zh-CN";
-        DrawLayout(VisitLayout.Columns, LocString("Columns", cn ? "四列总览（含“手气不错”）" : "Four columns with random destination"), ref changed);
-        DrawLayout(VisitLayout.Native, LocString("Native", cn ? "原生大区下拉框（按 7.58 旧大区筛选）" : "Native dropdown by region (7.58)"), ref changed);
+        DrawLayout(VisitLayout.Columns,
+            LocString("Columns", cn ? "四列总览" : "Four columns"),
+            LocString("ColumnsHelp", cn ? "同时显示四个大区，点“手气不错”可随机选择服务器。" : "See all four regions at once and optionally pick a random world."),
+            ref changed);
+        DrawLayout(VisitLayout.Native,
+            LocString("Native", cn ? "原生下拉框" : "Native dropdown"),
+            LocString("NativeHelp", cn ? "按 7.58 版的大区分组，用下拉框或左右箭头切换大区。" : "Switch between the 7.58 regions using the dropdown or arrows."),
+            ref changed);
     }
 
-    private void DrawLayout(VisitLayout layout, string label, ref bool changed) {
+    private void DrawLayout(VisitLayout layout, string label, string help, ref bool changed) {
         if (ImGui.RadioButton($"{label}##{Key}{layout}", Config.Layout == layout) && Config.Layout != layout) {
             Config.Layout = layout;
             changed = true;
         }
 
-        if (!ImGui.IsItemHovered()) return;
-        var path = Path.Join(PluginInterface.AssemblyLocation.DirectoryName, "TweakPreviews", $"{Key}.{layout}.png");
-        if (!File.Exists(path)) return;
-        var image = Service.TextureProvider.GetFromFile(path).GetWrapOrDefault();
-        if (image == null) return;
-        var scale = Math.Min(1f, 600f / Math.Max(image.Width, image.Height));
-        ImGui.BeginTooltip();
-        ImGui.Image(image.Handle, new Vector2(image.Width, image.Height) * scale);
-        ImGui.EndTooltip();
+        ImGui.Indent();
+        ImGui.PushTextWrapPos();
+        ImGui.TextDisabled(help);
+        ImGui.PopTextWrapPos();
+        ImGui.Unindent();
     }
 
     [AddonPostSetup("WorldTravelSelect")]

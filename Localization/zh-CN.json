@@ -920,8 +920,12 @@
     "description": "[ImprovedSentMessageHistory] Tweak Name"
   },
   "ImprovedWorldVisit / Columns": {
-    "message": "四列总览（含“手气不错”）",
+    "message": "四列总览",
     "description": "[ImprovedWorldVisit] Four-column layout option"
+  },
+  "ImprovedWorldVisit / ColumnsHelp": {
+    "message": "同时显示四个大区，点“手气不错”可随机选择服务器。",
+    "description": "[ImprovedWorldVisit] Columns layout explanation"
   },
   "ImprovedWorldVisit / Description": {
     "message": "在国服跨界传送菜单中，可选择四列总览或原生大区下拉框。",
@@ -932,8 +936,12 @@
     "description": "[ImprovedWorldVisit] Tweak Name"
   },
   "ImprovedWorldVisit / Native": {
-    "message": "原生大区下拉框（按 7.58 旧大区筛选）",
+    "message": "原生下拉框",
     "description": "[ImprovedWorldVisit] Native layout option"
+  },
+  "ImprovedWorldVisit / NativeHelp": {
+    "message": "按 7.58 版的大区分组，用下拉框或左右箭头切换大区。",
+    "description": "[ImprovedWorldVisit] Native layout explanation"
   },
   "IncreaseChatBubbleLines / Description": {
     "message": "允许聊天气泡最多显示 7 行文字。",
