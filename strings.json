@@ -835,6 +835,30 @@
     "message": "Improved Sent Message History",
     "description": "[ImprovedSentMessageHistory] Tweak Name"
   },
+  "ImprovedWorldVisit / Columns": {
+    "message": "Four columns",
+    "description": "[ImprovedWorldVisit] Four-column layout option"
+  },
+  "ImprovedWorldVisit / ColumnsHelp": {
+    "message": "See all four regions at once and optionally pick a random world.",
+    "description": "[ImprovedWorldVisit] Columns layout explanation"
+  },
+  "ImprovedWorldVisit / Description": {
+    "message": "Choose a four-column overview or the native region selector for World Visit on Chinese servers.",
+    "description": "[ImprovedWorldVisit] Tweak Description"
+  },
+  "ImprovedWorldVisit / Name": {
+    "message": "Cleaner World Visit Menu",
+    "description": "[ImprovedWorldVisit] Tweak Name"
+  },
+  "ImprovedWorldVisit / Native": {
+    "message": "Native dropdown",
+    "description": "[ImprovedWorldVisit] Native layout option"
+  },
+  "ImprovedWorldVisit / NativeHelp": {
+    "message": "Switch between the 7.58 regions using the dropdown or arrows.",
+    "description": "[ImprovedWorldVisit] Native layout explanation"
+  },
   "IncreaseChatBubbleLines / Description": {
     "message": "Allow upto 7 lines of text to be displayed in chat bubbles.",
     "description": "[IncreaseChatBubbleLines] Tweak Description"

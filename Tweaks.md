@@ -48,7 +48,7 @@
 
 - **Cleaner World Visit Menu**
 
-  Cleans up the world visit menu and shows your current location in order on the list.
+  On Chinese servers, choose between the four-column overview with a random destination button and the native dropdown with the four pre-merge regions. Hold Shift when opening the menu to use the unmodified window.
 
 
 - **Clickable Alarm Icon**
