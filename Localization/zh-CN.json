@@ -940,7 +940,7 @@
     "description": "[ImprovedWorldVisit] Native layout option"
   },
   "ImprovedWorldVisit / NativeHelp": {
-    "message": "按 7.58 版的大区分组，用下拉框或左右箭头切换大区。",
+    "message": "原版跨界传送菜单，按鸟猪猫狗大区显示（国际服原生版）",
     "description": "[ImprovedWorldVisit] Native layout explanation"
   },
   "IncreaseChatBubbleLines / Description": {

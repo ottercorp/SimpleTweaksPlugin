@@ -63,7 +63,7 @@ public unsafe class ImprovedWorldVisit : Tweak {
             ref changed);
         DrawLayout(VisitLayout.Native,
             LocString("Native", cn ? "原生下拉框" : "Native dropdown"),
-            LocString("NativeHelp", cn ? "按 7.58 版的大区分组，用下拉框或左右箭头切换大区。" : "Switch between the 7.58 regions using the dropdown or arrows."),
+            LocString("NativeHelp", cn ? "原版跨界传送菜单，按鸟猪猫狗大区显示（国际服原生版）" : "Switch between the 7.58 regions using the dropdown or arrows."),
             ref changed);
     }
 
