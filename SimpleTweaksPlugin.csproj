@@ -15,6 +15,7 @@
             <HintPath>$(DalamudLibPath)\JetBrains.Annotations.dll</HintPath>
         </Reference>
         <None Update="images\icon.png" CopyToOutputDirectory="Always"/>
+        <Content Include="TweakPreviews\ImprovedWorldVisit.*.png" CopyToOutputDirectory="PreserveNewest"/>
         <None Update="TweakPreviews\**" CopyToOutputDirectory="Always"/>
         <None Update="Decorations\**" CopyToOutputDirectory="Always"/>
         <None Remove="lib\**" />

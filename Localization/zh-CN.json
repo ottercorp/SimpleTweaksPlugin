@@ -919,13 +919,21 @@
     "message": "优化已发送消息记录",
     "description": "[ImprovedSentMessageHistory] Tweak Name"
   },
+  "ImprovedWorldVisit / Columns": {
+    "message": "四列总览（含“手气不错”）",
+    "description": "[ImprovedWorldVisit] Four-column layout option"
+  },
   "ImprovedWorldVisit / Description": {
-    "message": "精简跨界传送菜单，并按列表顺序显示当前所在的服务器。",
+    "message": "在国服跨界传送菜单中，可选择四列总览或原生大区下拉框。",
     "description": "[ImprovedWorldVisit] Tweak Description"
   },
   "ImprovedWorldVisit / Name": {
     "message": "精简跨界传送菜单",
     "description": "[ImprovedWorldVisit] Tweak Name"
+  },
+  "ImprovedWorldVisit / Native": {
+    "message": "原生大区下拉框（按 7.58 旧大区筛选）",
+    "description": "[ImprovedWorldVisit] Native layout option"
   },
   "IncreaseChatBubbleLines / Description": {
     "message": "允许聊天气泡最多显示 7 行文字。",

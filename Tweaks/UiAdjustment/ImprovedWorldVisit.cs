@@ -1,7 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Numerics;
+using Dalamud.Bindings.ImGui;
 using Dalamud.Game.ClientState.Keys;
 using FFXIVClientStructs.FFXIV.Component.GUI;
 using KamiToolKit;
@@ -19,7 +21,9 @@ using SimpleTweaksPlugin.Utility;
 namespace SimpleTweaksPlugin.Tweaks.UiAdjustment;
 
 [TweakName("Cleaner World Visit Menu")]
-[TweakDescription("Cleans up the world visit menu and shows your current location in order on the list.")]
+[TweakDescription("Choose a four-column overview or the native region selector for World Visit on Chinese servers.")]
+[TweakTags("跨界传送", "大区", "World Visit", "7.58")]
+[TweakAutoConfig(saveOnChange: true)]
 public unsafe class ImprovedWorldVisit : Tweak {
     // The Chinese client now assigns all of these worlds to one DC in the World sheet.
     // Keep the SDO server-status ordering and use the mascots shown by DcTraveler.
@@ -34,15 +38,67 @@ public unsafe class ImprovedWorldVisit : Tweak {
     private const short ListX = 23;
     private const short ListY = 68;
     private const short ListHeaderY = 44;
+
+    public enum VisitLayout { Columns, Native }
+
+    public sealed class Configs : TweakConfig {
+        public VisitLayout Layout { get; set; } = VisitLayout.Columns;
+    }
+
+    public Configs Config { get; private set; } = new();
+
     private nint setupAddon;
+    private VisitLayout activeLayout;
+    private bool bypass;
+    private GridWindowState? gridWindow;
     private ChineseWorldLayout? chineseLayout;
+    private NativeWorldList? nativeList;
+    private Dictionary<string, int>? regionByWorld;
+    private static readonly string[] RegionNames = ChineseDataCenters.Select(dc => dc.Name).ToArray();
+
+    private void DrawConfig(ref bool changed) {
+        var cn = PluginConfig.Language == "zh-CN";
+        DrawLayout(VisitLayout.Columns, LocString("Columns", cn ? "四列总览（含“手气不错”）" : "Four columns with random destination"), ref changed);
+        DrawLayout(VisitLayout.Native, LocString("Native", cn ? "原生大区下拉框（按 7.58 旧大区筛选）" : "Native dropdown by region (7.58)"), ref changed);
+    }
+
+    private void DrawLayout(VisitLayout layout, string label, ref bool changed) {
+        if (ImGui.RadioButton($"{label}##{Key}{layout}", Config.Layout == layout) && Config.Layout != layout) {
+            Config.Layout = layout;
+            changed = true;
+        }
+
+        if (!ImGui.IsItemHovered()) return;
+        var path = Path.Join(PluginInterface.AssemblyLocation.DirectoryName, "TweakPreviews", $"{Key}.{layout}.png");
+        if (!File.Exists(path)) return;
+        var image = Service.TextureProvider.GetFromFile(path).GetWrapOrDefault();
+        if (image == null) return;
+        var scale = Math.Min(1f, 600f / Math.Max(image.Width, image.Height));
+        ImGui.BeginTooltip();
+        ImGui.Image(image.Handle, new Vector2(image.Width, image.Height) * scale);
+        ImGui.EndTooltip();
+    }
 
     [AddonPostSetup("WorldTravelSelect")]
     [AddonPostRequestedUpdate("WorldTravelSelect")]
     [AddonPostRefresh("WorldTravelSelect")]
     private void SetupWorldTravelSelect(AtkUnitBase* unitBase) {
-        setupAddon = (nint)unitBase;
-        if (Service.KeyState[VirtualKey.SHIFT]) return;
+        if (setupAddon != 0 && setupAddon != (nint)unitBase) return;
+        if (setupAddon == 0 || activeLayout != Config.Layout) {
+            ClearLayouts();
+            setupAddon = (nint)unitBase;
+            activeLayout = Config.Layout;
+            bypass = Service.KeyState[VirtualKey.SHIFT];
+        }
+        if (bypass) return;
+        if (activeLayout == VisitLayout.Native) {
+            // A refresh can rebuild the tree without recreating the addon.
+            if (nativeList != null && !nativeList.TryRefresh()) {
+                nativeList.Dispose();
+                nativeList = null;
+            }
+            return;
+        }
         SimpleLog.Log("Rebuild World Visit Menu");
 
         var headerNode = unitBase->GetTextNodeById(19);
@@ -50,6 +106,7 @@ public unsafe class ImprovedWorldVisit : Tweak {
 
         if (headerNode == null || list == null || list->OwnerNode == null) return;
 
+        gridWindow ??= new GridWindowState(unitBase);
         for (uint i = 2; i <= 22; i++) {
             if (i == headerNode->NodeId || i == list->OwnerNode->NodeId) continue;
             var n = unitBase->GetNodeById(i);
@@ -61,7 +118,7 @@ public unsafe class ImprovedWorldVisit : Tweak {
 
         var player = Service.Objects.LocalPlayer;
         var currentWorld = player?.CurrentWorld.RowId ?? 0;
-        if (IsChineseWorld(currentWorld) && list->GetComponentType() == ComponentType.TreeList) {
+        if (GetRegionIndex(currentWorld) >= 0 && list->GetComponentType() == ComponentType.TreeList) {
             chineseLayout ??= new ChineseWorldLayout(unitBase, headerNode, list);
             try {
                 if (chineseLayout.TryApply(currentWorld, player?.HomeWorld.RowId ?? 0)) return;
@@ -75,23 +132,99 @@ public unsafe class ImprovedWorldVisit : Tweak {
         SetSingleColumnSize(unitBase, list);
     }
 
-    [AddonPostUpdate("WorldTravelSelect")]
-    private void ApplyToOpenWorldTravelSelect(AtkUnitBase* addon) {
-        if (setupAddon != (nint)addon && addon->IsVisible) SetupWorldTravelSelect(addon);
+    [AddonPreDraw("WorldTravelSelect")]
+    private void DrawWorldTravelSelect(AtkUnitBase* addon) {
+        if (!addon->IsVisible) return;
+        if (setupAddon == 0 || activeLayout != Config.Layout) SetupWorldTravelSelect(addon);
+        if (setupAddon != (nint)addon || bypass || activeLayout != VisitLayout.Native) return;
+
+        // The game may not have populated its tree yet on PostSetup.
+        if (nativeList == null) {
+            var currentWorld = Service.Objects.LocalPlayer?.CurrentWorld.RowId ?? 0;
+            var region = GetRegionIndex(currentWorld);
+            if (region < 0) return;
+            regionByWorld ??= ReadHistoricalRegions();
+            if (regionByWorld == null) return;
+            nativeList = NativeWorldList.TryOpen(addon, regionByWorld, RegionNames, region, Service.AddonEvents);
+        }
+        nativeList?.PrepareDraw();
+    }
+
+    private static Dictionary<string, int>? ReadHistoricalRegions() {
+        var sheet = Service.Data.GetExcelSheet<World>();
+        var result = new Dictionary<string, int>(ChineseWorldCount, StringComparer.Ordinal);
+        for (var index = 0; index < ChineseDataCenters.Length; index++) {
+            foreach (var id in ChineseDataCenters[index].Worlds) {
+                if (!sheet.TryGetRow(id, out var world)) return null;
+                var name = world.Name.ExtractText();
+                if (name.Length == 0 || !result.TryAdd(name, index)) return null;
+            }
+        }
+        return result;
     }
 
     [AddonFinalize("WorldTravelSelect")]
     private void FinalizeWorldTravelSelect(AtkUnitBase* addon) {
-        setupAddon = 0;
-        if (chineseLayout?.Addon == (nint)addon) ClearChineseLayout();
+        if (setupAddon == (nint)addon) ClearLayouts();
     }
 
     protected override void Disable() {
+        if (setupAddon != 0) Service.Framework.RunOnFrameworkThread(ClearLayouts).GetAwaiter().GetResult();
+    }
+
+    private void ClearLayouts() {
+        nativeList?.Dispose();
+        nativeList = null;
         ClearChineseLayout();
+        gridWindow?.Restore();
+        gridWindow = null;
         setupAddon = 0;
     }
 
-    private static bool IsChineseWorld(uint worldId) => ChineseDataCenters.Any(dc => dc.Worlds.Contains(worldId));
+    // The native selector reuses nodes that the compact layout hides or moves.
+    private sealed class GridWindowState {
+        private readonly AtkUnitBase* addon;
+        private readonly ushort width, height;
+        private readonly List<(uint Id, bool Visible, float X, float Y)> nodes = [];
+
+        public GridWindowState(AtkUnitBase* addon) {
+            this.addon = addon;
+            ushort w, h;
+            addon->GetSize(&w, &h, false);
+            width = w;
+            height = h;
+            for (uint id = 2; id <= 22; id++) {
+                var node = addon->GetNodeById(id);
+                if (node != null) nodes.Add((id, node->IsVisible(), node->X, node->Y));
+            }
+        }
+
+        public void Restore() {
+            if (width >= 14 && height > 0) UiHelper.SetWindowSize(addon, width, height);
+            foreach (var (id, visible, x, y) in nodes) {
+                var node = addon->GetNodeById(id);
+                if (node == null) continue;
+                if (id is 19 or 20) node->SetPositionFloat(x, y);
+                node->ToggleVisibility(visible);
+            }
+            addon->UpdateCollisionNodeList(false);
+        }
+    }
+
+    private static int GetRegionIndex(uint worldId) {
+        for (var index = 0; index < ChineseDataCenters.Length; index++) {
+            if (ChineseDataCenters[index].Worlds.Contains(worldId)) return index;
+        }
+        return -1;
+    }
+
+    // Mode 1 has an extra leading world name. Status entries start one slot after names.
+    internal static int GetWorldNamesStart(AtkUnitBase* addon) {
+        if (addon->AtkValues == null) return -1;
+        var values = addon->AtkValuesSpan;
+        if (values.Length <= 8 || values[8].Type != AtkValueType.UInt || values[8].UInt > 1) return -1;
+        return 2 + (int)values[8].UInt;
+    }
 
     private void ClearChineseLayout() {
         var layout = chineseLayout;
@@ -123,8 +256,6 @@ public unsafe class ImprovedWorldVisit : Tweak {
         private readonly Dictionary<string, SelectableTextNode> options = new(StringComparer.Ordinal);
         private TextButtonNode? randomButton;
         private bool windowResized;
-
-        public nint Addon => (nint)addon;
 
         public bool TryApply(uint currentWorld, uint homeWorld) {
             if (!TryReadDestinations(out var choices)) return false;
@@ -178,15 +309,13 @@ public unsafe class ImprovedWorldVisit : Tweak {
             var header = tree->GetItem(0);
             if (header == null || !header->Type.HasFlag(TreeListItemType.SectionHeader)) return false;
 
-            // WorldTravelSelect setup value 8 is its list mode. Modes 0 and 1 use
-            // the tree list, with a corresponding leading entry in WorldTranslate.
-            var values = addon->AtkValuesSpan;
-            if (values.Length <= 8 || values[8].Type != AtkValueType.UInt || values[8].UInt > 1) return false;
-            var firstWorldString = 2 + (int)values[8].UInt;
+            var firstWorldString = GetWorldNamesStart(addon);
+            if (firstWorldString < 0) return false;
             var stage = AtkStage.Instance();
-            var names = stage->GetStringArrayData()[(int)StringArrayType.WorldTranslate];
-            var status = stage->GetNumberArrayData()[(int)NumberArrayType.WorldTranslate];
-            if (names == null || status == null) return false;
+            if (stage == null) return false;
+            var names = stage->GetStringArrayData(StringArrayType.WorldTranslate);
+            var status = stage->GetNumberArrayData(NumberArrayType.WorldTranslate);
+            if (names == null || names->StringArray == null || status == null || status->IntArray == null) return false;
 
             // The tree's renderers are shared by multiple rows. The item ordinal
             // points to the original destination in the live WorldTranslate arrays.
@@ -317,7 +446,6 @@ public unsafe class ImprovedWorldVisit : Tweak {
             if (windowResized) {
                 listHeader->ToggleVisibility(originalHeaderVisibility);
                 list->OwnerNode->ToggleVisibility(originalListVisibility);
-                SetSingleColumnSize(addon, list);
             }
         }
     }

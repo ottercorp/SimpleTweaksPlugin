@@ -26,6 +26,7 @@ public class Service {
     [PluginService] public static ITextureProvider TextureProvider { get; private set; } = null!;
     [PluginService] public static ITextureSubstitutionProvider TextureSubstitutionProvider { get; private set; } = null!;
     [PluginService] public static ITextureReadbackProvider TextureReadbackProvider { get; private set; } = null!;
+    [PluginService] public static IAddonEventManager AddonEvents { get; private set; } = null!;
     [PluginService] public static IAddonLifecycle AddonLifecycle { get; private set; } = null!;
     [PluginService] public static IDtrBar DtrBar { get; private set; } = null!;
     [PluginService] public static IDutyState DutyState { get; private set; } = null!;
