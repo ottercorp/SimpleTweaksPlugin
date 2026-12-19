@@ -1,94 +1,66 @@
 name: Build SimpleTweaksPlugin
+
 on:
   push:
-    branches: 'main'
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
 concurrency:
-  group: build_st
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
+
 jobs:
   build:
-    if: "! contains(toJSON(github.event.commits.*.message), '[skip-ci]')"
-    runs-on: [windows-2022]
+    if: github.event_name == 'pull_request' || !contains(toJSON(github.event.commits.*.message), '[skip-ci]')
+    runs-on: ubuntu-24.04
+    env:
+      CONFIGURATION: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[release]') && 'Release' || 'Debug' }}
 
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v7
         with:
-          submodules: 'true'
-          fetch-depth: 0
-      
-      - name: Setup MSBuild
-        uses: microsoft/setup-msbuild@v1.1.1
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v6
+        id: dotnet
         with:
-          vs-prerelease: true
-        
-      - name: Setup NuGet
-        uses: NuGet/setup-nuget@v1.0.5
-        
-      - name: Restore NuGet Packages [Release]
-        if: "contains(github.event.head_commit.message, '[release]')"
-        id: restoreNugetAttempt1Release
-        continue-on-error: true
-        run: nuget restore SimpleTweaksPlugin.sln
+          dotnet-version: '10.0.x'
 
-      - name: Restore NuGet Packages [Release] Attempt 2
-        if: steps.restoreNugetAttempt1Release.outcome == 'failure'
-        id: restoreNugetAttempt2Release
-        continue-on-error: true
-        run: nuget restore SimpleTweaksPlugin.sln
-
-      - name: Restore NuGet Packages [Release] Attempt 3
-        if: steps.restoreNugetAttempt2Release.outcome == 'failure'
-        id: restoreNugetAttempt3Release
-        run: nuget restore SimpleTweaksPlugin.sln
-        
-      - name: Restore NuGet Packages [Debug]
-        if: "!contains(github.event.head_commit.message, '[release]')"
-        id: restoreNugetAttempt1Debug
-        continue-on-error: true
-        run: nuget restore dev/SimpleTweaksPlugin.Dev.sln
-
-      - name: Restore NuGet Packages [Debug] Attempt 2
-        if: steps.restoreNugetAttempt1Debug.outcome == 'failure'
-        id: restoreNugetAttempt2Debug
-        continue-on-error: true
-        run: nuget restore SimpleTweaksPlugin.sln
-
-      - name: Restore NuGet Packages [Debug] Attempt 3
-        if: steps.restoreNugetAttempt2Debug.outcome == 'failure'
-        id: restoreNugetAttempt3Debug
-        run: nuget restore SimpleTweaksPlugin.sln
-
-      - name: Download Dalamud
-        if: "!contains(github.event.head_commit.message, '[stg]')"
+      - name: Download Dalamud CN
+        env:
+          STAGING: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[stg]') }}
         run: |
-          Invoke-WebRequest -Uri https://goatcorp.github.io/dalamud-distrib/latest.zip -OutFile latest.zip
-          Expand-Archive -Force latest.zip "$env:AppData\XIVLauncher\addon\Hooks\dev"
+          # Pin API 15.0.4.2 for normal builds. Only explicit staging builds follow the moving channel.
+          ref=6923fd57997f1e65bd9e214ea85ab74216d04485
+          if [[ "$STAGING" == true ]]; then
+            ref=main/stg
+          fi
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/ottercorp/dalamud-distrib/$ref/latest.7z" -o "$RUNNER_TEMP/dalamud.7z"
+          7z x "$RUNNER_TEMP/dalamud.7z" -o"$RUNNER_TEMP/dalamud" '*.dll'
+          echo "DALAMUD_HOME=$RUNNER_TEMP/dalamud" >> "$GITHUB_ENV"
 
-      - name: Download Dalamud staging
-        if: "!contains(github.event.head_commit.message, '[stg]')"
+      - name: Restore dependencies
         run: |
-            Invoke-WebRequest -Uri https://goatcorp.github.io/dalamud-distrib/stg/latest.zip -OutFile latest.zip
-            Expand-Archive -Force latest.zip "$env:AppData\XIVLauncher\addon\Hooks\dev"
-            
-      - name: Build [Release]
-        if: "contains(github.event.head_commit.message, '[release]')"
-        run: msbuild SimpleTweaksPlugin.sln /p:Configuration=Release
+          # Runners can also have newer major SDKs installed.
+          echo '{"sdk":{"version":"${{ steps.dotnet.outputs.dotnet-version }}"}}' > global.json
+          dotnet restore SimpleTweaksPlugin.sln --locked-mode
 
-      - name: Build [Debug]
-        if: "!contains(github.event.head_commit.message, '[release]')"
-        run: msbuild dev/SimpleTweaksPlugin.Dev.sln /p:Configuration=Debug
+      - name: Build ${{ env.CONFIGURATION }}
+        run: dotnet build SimpleTweaksPlugin.sln -c "$CONFIGURATION" --no-restore
 
-      - name: Extract [Release]
-        if: "contains(github.event.head_commit.message, '[release]')"
+      - name: Extract plugin package
         run: |
-          Expand-Archive -Force ./bin/x64/Release/SimpleTweaksPlugin/latest.zip ./Artifact
+          unzip -q "bin/$CONFIGURATION/SimpleTweaksPlugin/latest.zip" -d "$RUNNER_TEMP/artifact"
+          for file in SimpleTweaksPlugin.dll SimpleTweaksPlugin.json KamiToolKit.dll; do
+            test -s "$RUNNER_TEMP/artifact/$file"
+          done
 
-      - name: Extract [Debug]
-        if: "!contains(github.event.head_commit.message, '[release]')"
-        run: |
-          Expand-Archive -Force ./bin/x64/Debug/SimpleTweaksPlugin/latest.zip ./Artifact
-          
-      - name: Upload Build Artifact
-        uses: actions/upload-artifact@v2.2.1
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v7
         with:
-          path: ./Artifact/*
+          name: ${{ github.event_name == 'pull_request' && 'pr-artifact' || 'artifact' }}
+          path: ${{ runner.temp }}/artifact/
+          if-no-files-found: error
